@@ -10,6 +10,11 @@ window.__ModuleLoader__.load({
     // DeepSeek Web converts pastes longer than this by default (20,000 chars).
     const DEFAULT_THRESHOLD = 20000;
     const NOTICE_MS = 5000;
+    const LS_PREVIEWS = 'paste-as-file.previews';
+    // Click-to-preview keeps the converted text so the file card behaves like
+    // DeepSeek Web: clicking it opens the content. Capped to bound storage.
+    const PREVIEW_MAX_ENTRIES = 20;
+    const PREVIEW_MAX_CHARS = 2000000;
 
     const noticeStore = { seq: 0, notice: null, listeners: new Set() };
     const publish = (text, tone) => {
@@ -17,6 +22,36 @@ window.__ModuleLoader__.load({
       noticeStore.notice = { seq: noticeStore.seq, text, tone };
       noticeStore.listeners.forEach(listener => { listener(); });
     };
+
+    const previewStore = { seq: 0, preview: null, listeners: new Set() };
+    const openPreview = (name, text) => {
+      previewStore.seq += 1;
+      previewStore.preview = { seq: previewStore.seq, name, text };
+      previewStore.listeners.forEach(listener => { listener(); });
+    };
+
+    function loadPreviews() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(LS_PREVIEWS) || '{}');
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch { return {}; }
+    }
+
+    function savePreview(name, text) {
+      try {
+        const store = loadPreviews();
+        store[name] = { text: text.slice(0, PREVIEW_MAX_CHARS), at: Date.now() };
+        const entries = Object.entries(store)
+          .sort((a, b) => b[1].at - a[1].at)
+          .slice(0, PREVIEW_MAX_ENTRIES);
+        localStorage.setItem(LS_PREVIEWS, JSON.stringify(Object.fromEntries(entries)));
+      } catch { /* storage full or unavailable; preview simply stays empty */ }
+    }
+
+    function readPreview(name) {
+      const entry = loadPreviews()[name];
+      return entry && typeof entry.text === 'string' ? entry.text : null;
+    }
 
     function readThreshold() {
       const raw = localStorage.getItem(LS_THRESHOLD);
@@ -71,7 +106,9 @@ window.__ModuleLoader__.load({
         if (source.closest('[data-composer-card]') === null) return; // not the chat composer
         event.preventDefault();
         event.stopPropagation();
-        const file = new File([text], fileName(text, readFormat()), { type: 'text/plain' });
+        const name = fileName(text, readFormat());
+        const file = new File([text], name, { type: 'text/plain' });
+        savePreview(name, text);
         const transfer = new DataTransfer();
         transfer.items.add(file);
         converting = true;
@@ -106,6 +143,39 @@ window.__ModuleLoader__.load({
       notice: { marginLeft: 'auto', whiteSpace: 'nowrap' },
       ok: { color: 'var(--dsw-alias-color-text-success, #18a058)' },
       error: { color: 'var(--dsw-alias-color-text-danger, #d03050)' },
+      overlay: {
+        position: 'fixed', inset: 0, zIndex: 10000,
+        background: 'rgba(0, 0, 0, 0.45)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        padding: '40px',
+      },
+      dialog: {
+        display: 'flex', flexDirection: 'column', width: 'min(860px, 100%)',
+        maxHeight: '85vh', borderRadius: '12px', overflow: 'hidden',
+        background: 'var(--dsw-specific-input-major, #fff)',
+        boxShadow: '0 12px 48px rgba(0, 0, 0, 0.25)',
+        border: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.1))',
+      },
+      dialogHeader: {
+        display: 'flex', alignItems: 'center', gap: '10px',
+        padding: '12px 16px', borderBottom: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.1))',
+        flex: 'none',
+      },
+      dialogTitle: {
+        flex: 1, minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
+        fontSize: '14px', fontWeight: 500, color: 'var(--dsw-alias-label-primary, inherit)',
+      },
+      dialogClose: {
+        flex: 'none', width: '24px', height: '24px', padding: 0,
+        border: 'none', borderRadius: '50%', background: 'transparent',
+        color: 'var(--dsw-alias-label-secondary, inherit)', cursor: 'pointer', fontSize: '13px',
+      },
+      dialogBody: {
+        flex: 1, margin: 0, padding: '16px', overflow: 'auto',
+        fontFamily: 'inherit', fontSize: '13px', lineHeight: 1.7,
+        whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+        color: 'var(--dsw-alias-label-primary, inherit)',
+      },
     };
 
     /**
@@ -177,12 +247,68 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * Click-to-preview: DSH's own file cards are not clickable (both the
+     * composer rail card and the sent-message card render plain spans), so
+     * this module restores the DeepSeek Web behavior for the attachments this
+     * plugin created: clicking a file card whose name matches a stored
+     * conversion opens the text in a lightbox overlay.
+     */
+    function PreviewDock() {
+      const [preview, setPreview] = useState(null);
+      useEffect(() => {
+        const listener = (event) => {
+          const card = event.target && event.target.closest
+            ? event.target.closest('[data-message-attachments] [title$=".txt"], [data-message-attachments] [title$=".md"], [data-composer-card] [title$=".txt"], [data-composer-card] [title$=".md"]')
+            : null;
+          if (card === null) return;
+          const name = card.getAttribute('title');
+          if (name === null || name === '') return;
+          const text = readPreview(name);
+          if (text === null) return; // not a file this plugin created
+          event.preventDefault();
+          event.stopPropagation();
+          openPreview(name, text);
+        };
+        document.addEventListener('click', listener, true);
+        previewStore.listeners.add(listener);
+        return () => {
+          document.removeEventListener('click', listener, true);
+          previewStore.listeners.delete(listener);
+        };
+      }, []);
+      useEffect(() => {
+        const listener = () => { setPreview(previewStore.preview); };
+        previewStore.listeners.add(listener);
+        return () => { previewStore.listeners.delete(listener); };
+      }, []);
+      useEffect(() => {
+        if (preview === null) return;
+        const onKey = (event) => { if (event.key === 'Escape') setPreview(null); };
+        document.addEventListener('keydown', onKey);
+        return () => { document.removeEventListener('keydown', onKey); };
+      }, [preview]);
+      if (preview === null) return null;
+      return h('div', {
+        style: styles.overlay,
+        onClick: (event) => { if (event.target === event.currentTarget) setPreview(null); },
+      },
+      h('div', { style: styles.dialog },
+        h('div', { style: styles.dialogHeader },
+          h('span', { style: styles.dialogTitle, title: preview.name }, preview.name),
+          h('button', { type: 'button', style: styles.dialogClose, onClick: () => setPreview(null) }, '✕')),
+        h('pre', { style: styles.dialogBody }, preview.text)));
+    }
+
     return {
       inject: ['slots'],
       apply(ctx) {
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
           name: 'conversation.composer.dock', id: 'paste-as-file', order: 5,
         }, NoticeDock));
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock', id: 'paste-as-file-preview', order: 6,
+        }, PreviewDock));
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config', key: 'dsh-paste-as-file',
         }, SettingsCard));
