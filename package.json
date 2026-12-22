@@ -1,6 +1,6 @@
 {
   "name": "dsh-paste-as-file",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Turn long pasted text in the chat input into a .txt/.md attachment, DeepSeek Web style.",
   "license": "MIT",
   "private": true,

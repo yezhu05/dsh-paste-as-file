@@ -254,13 +254,15 @@ window.__ModuleLoader__.load({
      * plugin created: clicking a file card whose name matches a stored
      * conversion opens the text in a lightbox overlay.
      */
-    function PreviewDock() {
+    function PreviewDock(props) {
+      const usePortal = props && props.useDocumentPortal;
+      const Portal = typeof usePortal === 'function' ? usePortal() : null;
       const [preview, setPreview] = useState(null);
       useEffect(() => {
-        const listener = (event) => {
-          const card = event.target && event.target.closest
-            ? event.target.closest('[data-message-attachments] [title$=".txt"], [data-message-attachments] [title$=".md"], [data-composer-card] [title$=".txt"], [data-composer-card] [title$=".md"]')
-            : null;
+        const onClick = (event) => {
+          const target = event.target;
+          if (!target || typeof target.closest !== 'function') return;
+          const card = target.closest('[data-message-attachments] [title$=".txt"], [data-message-attachments] [title$=".md"], [data-composer-card] [title$=".txt"], [data-composer-card] [title$=".md"]');
           if (card === null) return;
           const name = card.getAttribute('title');
           if (name === null || name === '') return;
@@ -270,12 +272,8 @@ window.__ModuleLoader__.load({
           event.stopPropagation();
           openPreview(name, text);
         };
-        document.addEventListener('click', listener, true);
-        previewStore.listeners.add(listener);
-        return () => {
-          document.removeEventListener('click', listener, true);
-          previewStore.listeners.delete(listener);
-        };
+        document.addEventListener('click', onClick, true);
+        return () => { document.removeEventListener('click', onClick, true); };
       }, []);
       useEffect(() => {
         const listener = () => { setPreview(previewStore.preview); };
@@ -289,7 +287,7 @@ window.__ModuleLoader__.load({
         return () => { document.removeEventListener('keydown', onKey); };
       }, [preview]);
       if (preview === null) return null;
-      return h('div', {
+      const overlay = h('div', {
         style: styles.overlay,
         onClick: (event) => { if (event.target === event.currentTarget) setPreview(null); },
       },
@@ -298,6 +296,10 @@ window.__ModuleLoader__.load({
           h('span', { style: styles.dialogTitle, title: preview.name }, preview.name),
           h('button', { type: 'button', style: styles.dialogClose, onClick: () => setPreview(null) }, '✕')),
         h('pre', { style: styles.dialogBody }, preview.text)));
+      // The dock sits inside the composer card (a transformed/stacking
+      // context), so a fixed overlay must escape to the document body via
+      // the slot's document portal to cover the whole viewport.
+      return Portal ? h(Portal, null, overlay) : overlay;
     }
 
     return {
