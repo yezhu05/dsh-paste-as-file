@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@local/paste-as-file',
+  id: 'dsh-paste-as-file',
   factory(require) {
     const React = require('react');
     const { useState, useEffect } = React;
@@ -7,8 +7,8 @@ window.__ModuleLoader__.load({
 
     const LS_THRESHOLD = 'paste-as-file.threshold';
     const LS_FORMAT = 'paste-as-file.format';
-    // DeepSeek Web converts pastes longer than this by default.
-    const DEFAULT_THRESHOLD = 1000;
+    // DeepSeek Web converts pastes longer than this by default (20,000 chars).
+    const DEFAULT_THRESHOLD = 20000;
     const NOTICE_MS = 5000;
 
     const noticeStore = { seq: 0, notice: null, listeners: new Set() };
@@ -29,11 +29,24 @@ window.__ModuleLoader__.load({
       return localStorage.getItem(LS_FORMAT) === 'md' ? 'md' : 'txt';
     }
 
-    function stampedName(ext) {
+    function stampedStamp() {
       const pad = value => String(value).padStart(2, '0');
       const now = new Date();
-      return 'pasted-' + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate())
-        + '-' + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + '.' + ext;
+      return now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate())
+        + '-' + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+    }
+
+    /**
+     * Attachment name: the first few words of the pasted text, then the
+     * timestamp, so the card is recognizable at a glance (like DeepSeek Web).
+     */
+    function fileName(text, ext) {
+      const head = text.slice(0, 64)
+        .replace(/\s+/g, ' ')
+        .replace(/[\\/:*?"<>|#%&{}$!'@+`=]/g, '')
+        .trim();
+      const base = head.length > 0 ? head.slice(0, 24).trim() : '';
+      return (base || 'pasted') + '-' + stampedStamp() + '.' + ext;
     }
 
     /**
@@ -58,7 +71,7 @@ window.__ModuleLoader__.load({
         if (source.closest('[data-composer-card]') === null) return; // not the chat composer
         event.preventDefault();
         event.stopPropagation();
-        const file = new File([text], stampedName(readFormat()), { type: 'text/plain' });
+        const file = new File([text], fileName(text, readFormat()), { type: 'text/plain' });
         const transfer = new DataTransfer();
         transfer.items.add(file);
         converting = true;
@@ -78,21 +91,70 @@ window.__ModuleLoader__.load({
     }
 
     const styles = {
-      bar: {
-        display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap',
-        fontSize: '12px', opacity: 0.75, padding: '2px 4px', userSelect: 'none',
+      card: {
+        display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13px',
       },
-      label: { display: 'inline-flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap' },
-      number: { width: '72px', fontSize: '12px', padding: '1px 4px' },
-      select: { fontSize: '12px', padding: '1px 2px' },
+      row: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' },
+      label: { display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' },
+      number: { width: '110px', fontSize: '13px', padding: '3px 6px' },
+      select: { fontSize: '13px', padding: '2px 4px' },
+      hint: { fontSize: '12px', opacity: 0.65, lineHeight: 1.6 },
+      bar: {
+        display: 'flex', alignItems: 'center', fontSize: '12px', opacity: 0.75,
+        padding: '2px 4px', userSelect: 'none', minHeight: '18px',
+      },
       notice: { marginLeft: 'auto', whiteSpace: 'nowrap' },
       ok: { color: 'var(--dsw-alias-color-text-success, #18a058)' },
       error: { color: 'var(--dsw-alias-color-text-danger, #d03050)' },
     };
 
-    function Dock() {
+    /**
+     * Settings card rendered on the plugin's detail page via the
+     * `plugins.bundle.config` slot (keyed by the bundle package name,
+     * same contract as the official voice-input bundle).
+     */
+    function SettingsCard() {
       const [threshold, setThreshold] = useState(readThreshold);
       const [format, setFormat] = useState(readFormat);
+      const saveThreshold = (value) => {
+        const number = Number(value);
+        if (Number.isFinite(number)) {
+          const clamped = Math.min(Math.max(Math.floor(number), 1), 100000000);
+          localStorage.setItem(LS_THRESHOLD, String(clamped));
+          setThreshold(clamped);
+        }
+      };
+      const saveFormat = (value) => {
+        localStorage.setItem(LS_FORMAT, value);
+        setFormat(value);
+      };
+      return h('div', { style: styles.card },
+        h('div', { style: styles.row },
+          h('label', { style: styles.label, title: '超过该字数的粘贴文本自动转为附件 / threshold in characters' },
+            '阈值', h('input', {
+              type: 'number', min: 1, step: 1, value: threshold, style: styles.number,
+              onChange: event => { saveThreshold(event.target.value); },
+            }), '字'),
+          h('label', { style: styles.label, title: '附件格式 / attachment format' },
+            '格式', h('select', {
+              value: format, style: styles.select,
+              onChange: event => { saveFormat(event.target.value); },
+            },
+            h('option', { value: 'txt' }, 'txt'),
+            h('option', { value: 'md' }, 'md')))),
+        h('div', { style: styles.hint },
+          '默认 20000 字，与网页版 DeepSeek 一致；改动即时生效。粘贴超长文本时自动变成附件卡片，文件名取自文本开头几个词。',
+          h('br'),
+          'Default is 20000 characters (official DeepSeek Web behavior); changes apply immediately. Shift+paste always inserts plain text.'),
+      );
+    }
+
+    /**
+     * Composer dock: hosts the paste hook and shows the success/failure
+     * notice for a few seconds after each conversion. Settings live on the
+     * plugin detail page (SettingsCard above), not here.
+     */
+    function NoticeDock() {
       const [notice, setNotice] = useState(null);
       useEffect(() => installPasteHook(), []);
       useEffect(() => {
@@ -110,31 +172,7 @@ window.__ModuleLoader__.load({
         }, NOTICE_MS);
         return () => { clearTimeout(timer); };
       }, [notice]);
-      const saveThreshold = (value) => {
-        const number = Number(value);
-        if (Number.isFinite(number)) {
-          const clamped = Math.min(Math.max(Math.floor(number), 1), 100000000);
-          localStorage.setItem(LS_THRESHOLD, String(clamped));
-          setThreshold(clamped);
-        }
-      };
-      const saveFormat = (value) => {
-        localStorage.setItem(LS_FORMAT, value);
-        setFormat(value);
-      };
       return h('div', { style: styles.bar },
-        h('label', { style: styles.label, title: '超过该字数的粘贴文本自动转为附件 / threshold in characters' },
-          '阈值', h('input', {
-            type: 'number', min: 1, step: 1, value: threshold, style: styles.number,
-            onChange: event => { saveThreshold(event.target.value); },
-          }), '字'),
-        h('label', { style: styles.label, title: '附件格式 / attachment format' },
-          '格式', h('select', {
-            value: format, style: styles.select,
-            onChange: event => { saveFormat(event.target.value); },
-          },
-          h('option', { value: 'txt' }, 'txt'),
-          h('option', { value: 'md' }, 'md'))),
         notice !== null && h('span', { style: { ...styles.notice, ...(notice.tone === 'error' ? styles.error : styles.ok) } }, notice.text),
       );
     }
@@ -144,7 +182,10 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
           name: 'conversation.composer.dock', id: 'paste-as-file', order: 5,
-        }, Dock));
+        }, NoticeDock));
+        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config', key: 'dsh-paste-as-file',
+        }, SettingsCard));
       },
     };
   },

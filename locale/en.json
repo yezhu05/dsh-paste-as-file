@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Paste as file",
-    "description": "DeepSeek Web style: pasted text longer than a threshold (default 1000 characters) automatically becomes a .txt or .md attachment instead of flooding the composer. Shift+paste keeps plain text. Threshold and format are adjustable in the composer dock."
+    "description": "DeepSeek Web style: pasted text longer than a threshold (default 20000 characters, matching official DeepSeek Web) automatically becomes a .txt or .md attachment named after the first words of the text. Threshold and format are adjustable in the settings card on the plugin's detail page. Shift+paste keeps plain text."
   }
 }

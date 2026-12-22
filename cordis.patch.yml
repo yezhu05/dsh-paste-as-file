@@ -1,3 +1,3 @@
 - insert:
     - id: paste-as-file
-      name: '@local/paste-as-file'
+      name: 'dsh-paste-as-file'
