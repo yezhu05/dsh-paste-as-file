@@ -264,6 +264,22 @@ window.__ModuleLoader__.load({
           if (!target || typeof target.closest !== 'function') return;
           const card = target.closest('[data-message-attachments] [title$=".txt"], [data-message-attachments] [title$=".md"], [data-composer-card] [title$=".txt"], [data-composer-card] [title$=".md"]');
           if (card === null) return;
+          // The card's own controls (remove ×, retry, download) live inside
+          // the card element; never swallow their clicks or deletion breaks.
+          let node = target;
+          while (node && node !== card) {
+            const tag = node.tagName;
+            const cls = typeof node.className === 'string' ? node.className : '';
+            const label = typeof node.getAttribute === 'function' ? (node.getAttribute('aria-label') || '') : '';
+            if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'svg'
+              || (node.getAttribute && node.getAttribute('role') === 'button')
+              || /close|remove|delete|dismiss/i.test(cls)
+              || /close|remove|delete|dismiss|删除|关闭/i.test(label)
+              || node.textContent === '×' || node.textContent === '✕') {
+              return; // native control click — let the composer handle it
+            }
+            node = node.parentElement;
+          }
           const name = card.getAttribute('title');
           if (name === null || name === '') return;
           const text = readPreview(name);
