@@ -138,13 +138,14 @@ def preview_dialog(img, title, body_lines, editing=False, zh=True):
         rounded(d, (x0 + 24, y0 + 52, x0 + dw - 24, y0 + dh - 76), 8, fill=EDIT_BG, outline=(90, 130, 210), width=1)
     else:
         rounded(d, (x0 + 24, y0 + 52, x0 + dw - 24, y0 + dh - 76), 8, fill=(24, 26, 33), outline=BORDER, width=1)
+    bf = body_font(zh)
     y = y0 + 68
     for ln, col in body_lines:
-        text(d, (x0 + 40, y), ln, F(CONSOL, 14), col)
+        text(d, (x0 + 40, y), ln, bf, col)
         y += 24
     if editing:
         # blinking cursor
-        lw = d.textlength(body_lines[-1][0], font=F(CONSOL, 14))
+        lw = d.textlength(body_lines[-1][0], font=bf)
         d.line((x0 + 40 + lw, y0 + 68 + 24 * (len(body_lines) - 1) - 2, x0 + 40 + lw, y0 + 68 + 24 * (len(body_lines) - 1) + 16), fill=ACCENT, width=2)
     if editing:
         rounded(d, (x0 + dw - 150, y0 + dh - 58, x0 + dw - 96, y0 + dh - 26), 8, fill=(60, 64, 78))
@@ -167,6 +168,9 @@ LONGTEXT = "会议纪要第一段：本次评审讨论了深地隧道围岩稳�
 def long_body(n, extra=""):
     return [(("第%03d行：" % i) + LONGTEXT, TXT if i % 3 else TXT_DIM) for i in range(1, n)]
 
+def body_font(zh=True):
+    return F(FONT_MS, 14) if zh else F(CONSOL, 14)
+
 def zh_frames():
     frames = []
     # f1: before paste — composer with long text being typed (abbreviated)
@@ -176,7 +180,7 @@ def zh_frames():
     rounded(d, (288, 300, W - 52, 716), 12, fill=(26, 29, 36), outline=BORDER)
     y = 316
     for i in range(15):
-        text(d, (304, y), ("第%03d行：" % (i + 1)) + LONGTEXT[:46], F(CONSOL, 13), TXT if i % 2 else TXT_DIM)
+        text(d, (304, y), ("第%03d行：" % (i + 1)) + LONGTEXT[:30], F(FONT_MS, 13), TXT if i % 2 else TXT_DIM)
         y += 26
     text(d, (304, y + 6), "▌（已粘贴 21,430 字，仍在输入框里糊成一片…）", F(FONT_MS, 13), (235, 160, 90))
     watermark(d, "粘贴前 · 长文本糊满输入框")
