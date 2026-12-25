@@ -8,6 +8,10 @@ Turn long pasted text in the DeepSeek Harness (DSH) chat input into a `.txt` or 
   <img src="docs/img/demo-en.gif" alt="demo: long paste becomes a file card, click to preview and edit" width="720">
 </p>
 
+<p align="center">
+  <img src="docs/img/features-en.png" alt="feature overview" width="880">
+</p>
+
 ## ✨ Features
 
 ### 1. Auto-convert long pastes into attachments
@@ -27,6 +31,14 @@ DSH's native file cards are not clickable (only images get a preview), so the pl
 - Cards that are still draft attachments in the composer are re-uploaded with the edited text — what you send is exactly what you edited
 - Cards inside already-sent messages update the local preview only
 - Files from other sources are never touched
+
+### 2b. Keep the raw text when you want it
+
+Hold **Shift while pasting** and the plugin steps aside entirely — the raw text lands in the input box exactly as copied, ready to edit and send.
+
+<p align="center">
+  <img src="docs/img/escape-en.gif" alt="Shift+paste keeps the raw text" width="720">
+</p>
 
 ### 3. Adjustable threshold & format
 
