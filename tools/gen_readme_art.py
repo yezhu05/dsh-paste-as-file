@@ -63,7 +63,7 @@ def base_frame():
     for i, (lbl, w) in enumerate([("插件", 1), ("设置", 1)]):
         text(d, (W - 180 + i * 84, 28), lbl, F(FONT_MS, 13), TXT_DIM)
     d.ellipse((W - 44, 18, W - 20, 42), fill=(70, 120, 240))
-    text(d, (W - 32, 30), "Y", F(SEGOEB, 13), (255, 255, 255), anchor="mm")
+    text(d, (W - 32, 30), "★", F(FONT_MS, 12), (255, 255, 255), anchor="mm")
     return img
 
 def composer(img, y0=730, card=None, toast=None):

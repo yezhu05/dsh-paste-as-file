@@ -19,6 +19,79 @@ window.__ModuleLoader__.load({
     const PREVIEW_MAX_ENTRIES = 20;
     const PREVIEW_MAX_CHARS = 2000000;
 
+    // --- i18n -------------------------------------------------------------
+    // UI strings follow the DSH locale preference (Chinese when the app runs
+    // in Chinese, English otherwise). Resolved once from the `locale`
+    // service at startup; a live `locale/change` subscription updates it so
+    // a mid-session language switch is picked up on the next render.
+    let currentLang = 'zh';
+    let localeSubscribed = false;
+    const STRINGS = {
+      zh: {
+        thresholdLabel: '阈值',
+        charsSuffix: '字',
+        formatLabel: '格式',
+        thresholdTitle: '超过该字数的粘贴文本自动转为附件',
+        formatTitle: '附件格式',
+        settingsHint: '默认 20000 字，与网页版 DeepSeek 一致；改动即时生效。粘贴超长文本时自动变成附件卡片，文件名取自文本开头几个词。',
+        settingsHint2: '按住 Shift 粘贴始终插入纯文本原文。',
+        convertedNotice: (name, chars) => '已转换为附件 ' + name + '（' + chars + ' 字）',
+        convertFailed: '转换失败：原文仍在剪贴板，可 Shift+粘贴 直接插入',
+        savedNotice: '已保存修改，并替换为编辑后的附件',
+        savedNoticeLocal: '已保存修改',
+        addFailed: '无法添加编辑后的附件',
+        charsInfo: (n) => n + ' 字',
+        willReplaceDraft: ' · 保存后会替换待发送的附件',
+        sentOnlyLocal: ' · 已发送的消息无法改动，仅修改本地预览',
+        editableHint: ' · 可编辑',
+        cancel: '取消',
+        save: '保存',
+        saving: '保存中…',
+        edit: '编辑',
+      },
+      en: {
+        thresholdLabel: 'Threshold',
+        charsSuffix: ' chars',
+        formatLabel: 'Format',
+        thresholdTitle: 'Pasted text at or above this length becomes an attachment',
+        formatTitle: 'Attachment format',
+        settingsHint: 'Default is 20000 characters (official DeepSeek Web behavior); changes apply immediately. Long pastes become attachment cards named after the first words of the text.',
+        settingsHint2: 'Hold Shift while pasting to always insert the raw text.',
+        convertedNotice: (name, chars) => 'Converted to attachment ' + name + ' (' + chars + ' chars)',
+        convertFailed: 'Conversion failed: the original text is still on your clipboard — Shift+paste inserts it directly',
+        savedNotice: 'Saved — the draft attachment was replaced with the edited file',
+        savedNoticeLocal: 'Saved (local preview only)',
+        addFailed: 'Could not add the edited attachment',
+        charsInfo: (n) => n + ' chars',
+        willReplaceDraft: ' · saving replaces the pending draft attachment',
+        sentOnlyLocal: ' · sent messages cannot be changed; local preview only',
+        editableHint: ' · editable',
+        cancel: 'Cancel',
+        save: 'Save',
+        saving: 'Saving…',
+        edit: 'Edit',
+      },
+    };
+    const t = () => STRINGS[currentLang] || STRINGS.zh;
+
+    function resolveLangFromSnapshot(snapshot) {
+      const active = snapshot && typeof snapshot.active === 'string' ? snapshot.active.toLowerCase() : '';
+      return active.startsWith('zh') ? 'zh' : 'en';
+    }
+
+    function initLocale(ctx) {
+      try {
+        const locale = ctx && typeof ctx.get === 'function' ? ctx.get('locale') : undefined;
+        if (locale && typeof locale.getSnapshot === 'function') {
+          currentLang = resolveLangFromSnapshot(locale.getSnapshot());
+          if (!localeSubscribed && typeof locale.subscribe === 'function') {
+            locale.subscribe(() => { currentLang = resolveLangFromSnapshot(locale.getSnapshot()); });
+            localeSubscribed = true;
+          }
+        }
+      } catch { /* locale service unavailable — keep the default language */ }
+    }
+
     const noticeStore = { seq: 0, notice: null, listeners: new Set() };
     const publish = (text, tone) => {
       noticeStore.seq += 1;
@@ -136,9 +209,9 @@ window.__ModuleLoader__.load({
           source.dispatchEvent(new ClipboardEvent('paste', {
             bubbles: true, cancelable: true, clipboardData: transfer,
           }));
-          publish('已转换为附件 ' + file.name + '（' + text.length + ' 字）', 'ok');
+          publish(t().convertedNotice(file.name, text.length), 'ok');
         } catch (error) {
-          publish('转换失败：原文仍在剪贴板，可 Shift+粘贴 直接插入', 'error');
+          publish(t().convertFailed, 'error');
         } finally {
           converting = false;
         }
@@ -237,24 +310,25 @@ window.__ModuleLoader__.load({
         localStorage.setItem(LS_FORMAT, value);
         setFormat(value);
       };
+      const labels = t();
       return h('div', { style: styles.card },
         h('div', { style: styles.row },
-          h('label', { style: styles.label, title: '超过该字数的粘贴文本自动转为附件 / threshold in characters' },
-            '阈值', h('input', {
+          h('label', { style: styles.label, title: labels.thresholdTitle },
+            labels.thresholdLabel, h('input', {
               type: 'number', min: 1, step: 1, value: threshold, style: styles.number,
               onChange: event => { saveThreshold(event.target.value); },
-            }), '字'),
-          h('label', { style: styles.label, title: '附件格式 / attachment format' },
-            '格式', h('select', {
+            }), labels.charsSuffix),
+          h('label', { style: styles.label, title: labels.formatTitle },
+            labels.formatLabel, h('select', {
               value: format, style: styles.select,
               onChange: event => { saveFormat(event.target.value); },
             },
             h('option', { value: 'txt' }, 'txt'),
             h('option', { value: 'md' }, 'md')))),
         h('div', { style: styles.hint },
-          '默认 20000 字，与网页版 DeepSeek 一致；改动即时生效。粘贴超长文本时自动变成附件卡片，文件名取自文本开头几个词。',
+          labels.settingsHint,
           h('br'),
-          'Default is 20000 characters (official DeepSeek Web behavior); changes apply immediately. Shift+paste always inserts plain text.'),
+          labels.settingsHint2),
       );
     }
 
@@ -401,7 +475,7 @@ window.__ModuleLoader__.load({
             const added = newId !== null && inputActions.addAttachments([newId]) === true;
             if (!added) {
               if (newId !== null) conversation.releaseDraftAttachment(newId);
-              throw new Error('无法添加编辑后的附件');
+              throw new Error(t().addFailed);
             }
             const removed = inputActions.removeAttachment(preview.attachmentId) === true;
             conversation.releaseDraftAttachment(preview.attachmentId);
@@ -413,7 +487,7 @@ window.__ModuleLoader__.load({
           }
           updatePreviewText(name, nextText, nextAttachmentId);
           setEditing(false);
-          publish(canReplace ? '已保存修改，并替换为编辑后的附件' : '已保存修改', 'ok');
+          publish(canReplace ? t().savedNotice : t().savedNoticeLocal, 'ok');
         } catch (error) {
           setSaveError(error instanceof Error ? error.message : String(error));
         } finally {
@@ -438,21 +512,21 @@ window.__ModuleLoader__.load({
           });
       const footer = h('div', { style: styles.dialogFooter },
         h('span', { style: styles.dialogInfo },
-          (editing ? draftText.length : preview.text.length) + ' 字'
+          t().charsInfo(editing ? draftText.length : preview.text.length)
           + (editing
-            ? (isDraftAttachment ? ' · 保存后会替换待发送的附件' : ' · 已发送的消息无法改动，仅修改本地预览')
-            : ' · 可编辑')),
+            ? (isDraftAttachment ? t().willReplaceDraft : t().sentOnlyLocal)
+            : t().editableHint)),
         saveError !== null && h('span', { style: styles.error, role: 'alert' }, saveError),
         editing
           ? h(React.Fragment, null,
-              h('button', { type: 'button', style: styles.button, disabled: saving, onClick: cancelEdit }, '取消'),
+              h('button', { type: 'button', style: styles.button, disabled: saving, onClick: cancelEdit }, t().cancel),
               h('button', {
                 type: 'button',
                 style: { ...styles.button, ...styles.buttonPrimary, opacity: dirty && !saving ? 1 : 0.6 },
                 disabled: saving || !dirty,
                 onClick: () => { void saveEdit(); },
-              }, saving ? '保存中…' : '保存'))
-          : h('button', { type: 'button', style: { ...styles.button, ...styles.buttonPrimary }, onClick: startEdit }, '编辑'),
+              }, saving ? t().saving : t().save))
+          : h('button', { type: 'button', style: { ...styles.button, ...styles.buttonPrimary }, onClick: startEdit }, t().edit),
       );
       const overlay = h('div', {
         style: styles.overlay,
@@ -478,6 +552,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
+        initLocale(ctx);
         conversationLookup = () => (ctx && typeof ctx.get === 'function' ? ctx.get('conversation') : undefined);
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
           name: 'conversation.composer.dock', id: 'paste-as-file', order: 5,
