@@ -4,6 +4,9 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const { useState, useEffect } = React;
     const h = React.createElement;
+    // Set by apply(); resolves the conversation service that owns the
+    // composer's draft attachments (see PreviewDock save handler).
+    let conversationLookup = () => undefined;
 
     const LS_THRESHOLD = 'paste-as-file.threshold';
     const LS_FORMAT = 'paste-as-file.format';
@@ -24,11 +27,28 @@ window.__ModuleLoader__.load({
     };
 
     const previewStore = { seq: 0, preview: null, listeners: new Set() };
-    const openPreview = (name, text) => {
+    const openPreview = (name, text, attachmentId) => {
       previewStore.seq += 1;
-      previewStore.preview = { seq: previewStore.seq, name, text };
+      previewStore.preview = { seq: previewStore.seq, name, text, attachmentId: attachmentId || null };
       previewStore.listeners.forEach(listener => { listener(); });
     };
+
+    /**
+     * Update a stored preview after the user edits it in the dialog. When the
+     * edit replaced a draft attachment, `nextAttachmentId` re-points the open
+     * dialog at the replacement so another edit keeps targeting the live one.
+     */
+    function updatePreviewText(name, text, nextAttachmentId) {
+      savePreview(name, text);
+      if (previewStore.preview !== null && previewStore.preview.name === name) {
+        previewStore.preview = {
+          ...previewStore.preview,
+          text,
+          attachmentId: nextAttachmentId !== undefined ? nextAttachmentId : previewStore.preview.attachmentId,
+        };
+        previewStore.listeners.forEach(listener => { listener(); });
+      }
+    }
 
     function loadPreviews() {
       try {
@@ -170,11 +190,30 @@ window.__ModuleLoader__.load({
         border: 'none', borderRadius: '50%', background: 'transparent',
         color: 'var(--dsw-alias-label-secondary, inherit)', cursor: 'pointer', fontSize: '13px',
       },
-      dialogBody: {
-        flex: 1, margin: 0, padding: '16px', overflow: 'auto',
+      editor: {
+        flex: 1, height: '60vh', minHeight: '200px', width: '100%', boxSizing: 'border-box',
+        margin: 0, padding: '16px', border: 'none', outline: 'none', resize: 'none',
+        background: 'transparent',
         fontFamily: 'inherit', fontSize: '13px', lineHeight: 1.7,
         whiteSpace: 'pre-wrap', wordBreak: 'break-word',
         color: 'var(--dsw-alias-label-primary, inherit)',
+      },
+      dialogFooter: {
+        display: 'flex', alignItems: 'center', gap: '8px', flex: 'none',
+        padding: '10px 16px', borderTop: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.1))',
+      },
+      dialogInfo: {
+        flex: 1, minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
+        fontSize: '12px', color: 'var(--dsw-alias-label-secondary, inherit)',
+      },
+      button: {
+        flex: 'none', fontSize: '13px', padding: '5px 12px', borderRadius: '8px',
+        border: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.15))',
+        background: 'transparent', color: 'var(--dsw-alias-label-primary, inherit)', cursor: 'pointer',
+      },
+      buttonPrimary: {
+        border: 'none', background: 'var(--dsw-alias-brand-primary, #4d6bfe)',
+        color: 'var(--dsw-alias-label-on-color, #fff)',
       },
     };
 
@@ -252,12 +291,25 @@ window.__ModuleLoader__.load({
      * composer rail card and the sent-message card render plain spans), so
      * this module restores the DeepSeek Web behavior for the attachments this
      * plugin created: clicking a file card whose name matches a stored
-     * conversion opens the text in a lightbox overlay.
+     * conversion opens the text in a lightbox overlay. The dialog is also an
+     * editor: the stored text can be changed and saved, and when the card is
+     * a draft attachment in the composer the edited text is re-uploaded as a
+     * replacement draft attachment (so the message is sent with the edits).
      */
     function PreviewDock(props) {
       const usePortal = props && props.useDocumentPortal;
       const Portal = typeof usePortal === 'function' ? usePortal() : null;
+      const sessionId = props && props.sessionId;
+      const useInput = props && props.useInput;
+      const inputActions = props && props.inputActions;
+      const inputState = typeof useInput === 'function' ? useInput(s => s) : undefined;
+      const attachmentIds = inputState && Array.isArray(inputState.attachmentIds) ? inputState.attachmentIds : [];
+      const idsKey = attachmentIds.join('\u0000');
       const [preview, setPreview] = useState(null);
+      const [editing, setEditing] = useState(false);
+      const [draftText, setDraftText] = useState('');
+      const [saving, setSaving] = useState(false);
+      const [saveError, setSaveError] = useState(null);
       useEffect(() => {
         const onClick = (event) => {
           const target = event.target;
@@ -286,13 +338,26 @@ window.__ModuleLoader__.load({
           if (text === null) return; // not a file this plugin created
           event.preventDefault();
           event.stopPropagation();
-          openPreview(name, text);
+          // Find the draft attachment behind a composer card (if any) so the
+          // dialog knows whether it can replace the file being sent.
+          let attachmentId = null;
+          const conversation = conversationLookup();
+          if (conversation && typeof conversation.resolveDraftAttachments === 'function') {
+            const candidates = conversation.resolveDraftAttachments(attachmentIds)
+              .filter(a => a && a.kind === 'file' && a.file && a.file.name === name);
+            if (candidates.length > 0) attachmentId = candidates[0].id;
+          }
+          openPreview(name, text, attachmentId);
         };
         document.addEventListener('click', onClick, true);
         return () => { document.removeEventListener('click', onClick, true); };
-      }, []);
+      }, [idsKey]);
       useEffect(() => {
-        const listener = () => { setPreview(previewStore.preview); };
+        const listener = () => {
+          setPreview(previewStore.preview);
+          setSaveError(null);
+          setSaving(false);
+        };
         previewStore.listeners.add(listener);
         return () => { previewStore.listeners.delete(listener); };
       }, []);
@@ -302,16 +367,108 @@ window.__ModuleLoader__.load({
         document.addEventListener('keydown', onKey);
         return () => { document.removeEventListener('keydown', onKey); };
       }, [preview]);
+      useEffect(() => {
+        if (preview === null) { setEditing(false); setDraftText(''); return; }
+        if (!editing) setDraftText(preview.text);
+      }, [preview, editing]);
+
+      const isDraftAttachment = preview !== null && preview.attachmentId !== null
+        && attachmentIds.includes(preview.attachmentId);
+      const dirty = editing && draftText !== preview.text;
+
+      const startEdit = () => { setDraftText(preview.text); setSaveError(null); setEditing(true); };
+      const cancelEdit = () => { setEditing(false); setSaveError(null); };
+
+      const saveEdit = async () => {
+        if (preview === null || saving) return;
+        const name = preview.name;
+        const nextText = draftText;
+        setSaving(true);
+        setSaveError(null);
+        try {
+          const conversation = conversationLookup();
+          let nextAttachmentId;
+          const canReplace = isDraftAttachment && conversation
+            && typeof conversation.createDrafts === 'function'
+            && typeof conversation.releaseDraftAttachment === 'function'
+            && inputActions && typeof inputActions.addAttachments === 'function'
+            && typeof inputActions.removeAttachment === 'function'
+            && typeof sessionId === 'string';
+          if (canReplace) {
+            const file = new File([nextText], name, { type: 'text/plain' });
+            const created = conversation.createDrafts(sessionId, [file], false);
+            const newId = created && created[0] ? created[0].id : null;
+            const added = newId !== null && inputActions.addAttachments([newId]) === true;
+            if (!added) {
+              if (newId !== null) conversation.releaseDraftAttachment(newId);
+              throw new Error('无法添加编辑后的附件');
+            }
+            const removed = inputActions.removeAttachment(preview.attachmentId) === true;
+            conversation.releaseDraftAttachment(preview.attachmentId);
+            if (!removed) {
+              // Old attachment was already detached by the composer; the new
+              // one is in place, so the edit still succeeded.
+            }
+            nextAttachmentId = newId;
+          }
+          updatePreviewText(name, nextText, nextAttachmentId);
+          setEditing(false);
+          publish(canReplace ? '已保存修改，并替换为编辑后的附件' : '已保存修改', 'ok');
+        } catch (error) {
+          setSaveError(error instanceof Error ? error.message : String(error));
+        } finally {
+          setSaving(false);
+        }
+      };
+
       if (preview === null) return null;
+      const body = editing
+        ? h('textarea', {
+            style: styles.editor,
+            value: draftText,
+            spellCheck: false,
+            autoFocus: true,
+            onChange: event => { setDraftText(event.target.value); },
+          })
+        : h('textarea', {
+            style: styles.editor,
+            value: preview.text,
+            readOnly: true,
+            spellCheck: false,
+          });
+      const footer = h('div', { style: styles.dialogFooter },
+        h('span', { style: styles.dialogInfo },
+          (editing ? draftText.length : preview.text.length) + ' 字'
+          + (editing
+            ? (isDraftAttachment ? ' · 保存后会替换待发送的附件' : ' · 已发送的消息无法改动，仅修改本地预览')
+            : ' · 可编辑')),
+        saveError !== null && h('span', { style: styles.error, role: 'alert' }, saveError),
+        editing
+          ? h(React.Fragment, null,
+              h('button', { type: 'button', style: styles.button, disabled: saving, onClick: cancelEdit }, '取消'),
+              h('button', {
+                type: 'button',
+                style: { ...styles.button, ...styles.buttonPrimary, opacity: dirty && !saving ? 1 : 0.6 },
+                disabled: saving || !dirty,
+                onClick: () => { void saveEdit(); },
+              }, saving ? '保存中…' : '保存'))
+          : h('button', { type: 'button', style: { ...styles.button, ...styles.buttonPrimary }, onClick: startEdit }, '编辑'),
+      );
       const overlay = h('div', {
         style: styles.overlay,
         onClick: (event) => { if (event.target === event.currentTarget) setPreview(null); },
       },
-      h('div', { style: styles.dialog },
+      h('div', {
+        style: styles.dialog,
+        role: 'dialog',
+        'aria-modal': true,
+        'aria-label': preview.name,
+      },
         h('div', { style: styles.dialogHeader },
           h('span', { style: styles.dialogTitle, title: preview.name }, preview.name),
           h('button', { type: 'button', style: styles.dialogClose, onClick: () => setPreview(null) }, '✕')),
-        h('pre', { style: styles.dialogBody }, preview.text)));
+        body,
+        footer));
       // The dock sits inside the composer card (a transformed/stacking
       // context), so a fixed overlay must escape to the document body via
       // the slot's document portal to cover the whole viewport.
@@ -321,6 +478,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
+        conversationLookup = () => (ctx && typeof ctx.get === 'function' ? ctx.get('conversation') : undefined);
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
           name: 'conversation.composer.dock', id: 'paste-as-file', order: 5,
         }, NoticeDock));
