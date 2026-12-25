@@ -3,7 +3,14 @@
   "version": "2.4.0",
   "description": "Turn long pasted text in the chat input into a .txt/.md attachment, DeepSeek Web style.",
   "license": "MIT",
-  "private": true,
+  "author": "yezhu05 <2928762984@qq.com>",
+  "keywords": ["dsh", "dsh-plugin", "dsh-bundle", "paste", "attachment", "composer", "deepseek"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yezhu05/dsh-paste-as-file.git"
+  },
+  "homepage": "https://github.com/yezhu05/dsh-paste-as-file#readme",
+  "bugs": "https://github.com/yezhu05/dsh-paste-as-file/issues",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -16,7 +23,10 @@
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
-    "icon.svg"
+    "icon.svg",
+    "LICENSE",
+    "README.md",
+    "docs/README.zh.md"
   ],
   "engines": {
     "dsh": ">=0.3.0-rc.5 <0.4.0-0"

@@ -1,46 +1,62 @@
 # dsh-paste-as-file
 
-网页版 DeepSeek 风格的 DSH 客户端插件：粘贴到会话输入框的纯文本超过阈值后，自动转为附件（`.txt` 或 `.md`），不再糊满输入框。
+**[English](README.md) · [中文](docs/README.zh.md)**
 
-## 功能
+Turn long pasted text in the DSH chat input into a `.txt` or `.md` attachment — the way DeepSeek Web does it.
 
-- **自动转附件**：粘贴文本 ≥ 阈值（默认 **20000 字**，与网页版 DeepSeek 官方行为一致）时，拦截粘贴并把剪贴板文本打包成附件，走编辑器自身的附件通道。
-- **文件名可读**：附件名取自文本开头的几个词 + 时间戳，一眼可辨（如 `会议纪要-20261222-204300.txt`）。
-- **格式可切换**：在插件详情页的设置卡片中选择 `.txt` 或 `.md`。
-- **阈值可调整**：在设置卡片中直接输入新阈值（1 – 100000000 字），即时生效；恢复默认只需清空存储或输入 20000。
-- **纯文本逃逸**：按住 **Shift + 粘贴**（或再次普通粘贴）始终插入纯文本原文——插件从不改写剪贴板。
-- **轻提示**：转换成功/失败在输入框下方显示约 5 秒。
-- **点击预览与编辑**：DSH 原生的文件卡片本身不可点击（图片才有预览），本插件为**自己生成的附件**补齐了网页版行为——点击输入框上方或消息气泡里的文件卡片，弹出全文预览框（Esc / 点遮罩 / 点 ✕ 关闭）。预览框右下角的「编辑」可改动正文并「保存」：若卡片仍在输入框里（待发送草稿附件），保存会把编辑后的正文重新上传并替换原附件，发送出去的就是改过的内容；已发送消息里的卡片只改本地预览。其他来源的文件不受影响。
-- **适配当前 DSH**：`package.json` 的 `engines.dsh` 声明兼容范围（`>=0.3.0-rc.5 <0.4.0-0`），已按 DSH 0.3.0-rc.5 的插槽 / 会话服务契约核对并实测。
+## What it does
 
-## 安装
+- **Auto-convert on paste**: when plain text pasted into the session composer is at or above a threshold (default **20,000 characters**, matching the official DeepSeek Web behavior), the plugin intercepts the paste and packages the clipboard text into an attachment through the editor's own attachment pipeline — no more walls of text flooding the input box.
+- **Readable filenames**: the attachment is named after the first few words of the text plus a timestamp (e.g. `meeting-notes-20261222-204300.txt`).
+- **Switchable format**: choose `.txt` or `.md` in the settings card on the plugin's detail page.
+- **Adjustable threshold**: type a new threshold (1 – 100,000,000 characters) in the settings card; it takes effect immediately. Clear the stored value (or enter 20000) to restore the default.
+- **Plain-text escape hatch**: hold **Shift while pasting** (or paste again normally) to always insert the raw text — the plugin never rewrites your clipboard.
+- **Toast notice**: a success/failure hint appears below the input for about 5 seconds.
+- **Click to preview & edit**: DSH's native file cards are not clickable (only images get a preview), so the plugin restores the DeepSeek Web behavior for **its own attachments** — click the card above the input or inside a message bubble to open a full-text preview dialog (close with Esc, clicking the backdrop, or ✕). The **Edit** button at the bottom-right lets you modify the text and **Save**: if the card is still a draft attachment in the composer, saving re-uploads the edited text and replaces the original attachment, so what you send is exactly what you edited; cards inside already-sent messages only update the local preview. Files from other sources are untouched.
+- **Compatible with current DSH**: `package.json` declares `engines.dsh` (`>=0.3.0-rc.5 <0.4.0-0`); verified against the DSH 0.3.0-rc.5 slot and conversation-service contracts, with live end-to-end tests.
+
+## Install
+
+From the DSH plugin market (after the catalog entry is merged):
 
 ```powershell
-plugin_manager install_bundle F:\DeepSeek Harness\dsh-paste-as-file
+dsh plugin add dsh-paste-as-file
 ```
 
-装完刷新 Web GUI 页面，在「插件」页找到「长文本粘贴转附件」进入详情页调整阈值与格式。
+Or directly from GitHub:
 
-## 原理
+```powershell
+dsh plugin add github:yezhu05/dsh-paste-as-file
+```
 
-客户端模块在文档捕获阶段挂 `paste` 监听器；命中「会话输入框 + 纯文本 + 超阈值」时，用 `DataTransfer` 合成一个只带 `File` 的 `ClipboardEvent` 重新派发，让 `@deepseek-ai/dsh-client-ui-conversation` 编辑器的文件分支（`intakeFiles → addFiles`）自然完成附件入库。转换文本同时存入 `localStorage`（`paste-as-file.previews`，最多 20 条 / 每条 200 万字），供点击预览使用。设置卡片通过 `plugins.bundle.config` 插槽（以包名 `dsh-paste-as-file` 为 key，与官方 voice-input bundle 同一契约）渲染在插件详情页。设置存于 `localStorage`（`paste-as-file.threshold` / `paste-as-file.format`）。
+Reload the Web GUI afterwards, open the plugin's detail page and adjust the threshold / format in the settings card.
 
-## 目录
+## How it works
 
-| 文件 | 作用 |
+The client module registers a capture-phase `paste` listener on the document. When the event comes from a session composer, carries plain text, and exceeds the threshold (and Shift is not held), it calls `preventDefault()` and re-dispatches a synthetic `ClipboardEvent` carrying only a `File` built from the text, letting `@deepseek-ai/dsh-client-ui-conversation` take it through its normal file branch (`intakeFiles → addFiles`). The converted text is also stored in `localStorage` (`paste-as-file.previews`, max 20 entries / 2M characters each) to power click-to-preview. The settings card is rendered through the `plugins.bundle.config` slot (keyed by the package name `dsh-paste-as-file`, the same contract used by the official voice-input bundle). Settings live in `localStorage` (`paste-as-file.threshold` / `paste-as-file.format`).
+
+No network access, no telemetry; storage is limited to the three `localStorage` keys above.
+
+## Layout
+
+| File | Role |
 | --- | --- |
-| `package.json` | 清单：`dsh.bundle.patch` + `dsh.client` 注入声明 |
-| `cordis.patch.yml` | 向 cordis 注册 `paste-as-file` 插件项 |
-| `index.js` | 宿主侧空实现（逻辑全在客户端） |
-| `client.js` | 粘贴钩子 + 插件详情页设置卡片 + 输入框轻提示 + 文件卡片点击预览与编辑 |
-| `locale/en.json` `locale/zh.json` | 插件名与描述（中英） |
-| `icon.svg` | 插件图标 |
+| `package.json` | Manifest: `dsh.bundle.patch` + `dsh.client` injection declaration |
+| `cordis.patch.yml` | Registers the `paste-as-file` plugin entry with cordis |
+| `index.js` | Host-side stub (all logic lives in the client module) |
+| `client.js` | Paste hook + settings card + toast + file-card preview & editing |
+| `locale/en.json` `locale/zh.json` | Plugin title and description (EN/中文) |
+| `icon.svg` | Plugin icon |
 
-## 版本
+## Changelog
 
-- **2.4.0** — 适配 DSH 0.3.0-rc.5（清单加 `engines.dsh`，核对插槽与会话服务契约）；预览框支持编辑：点「编辑」修改正文后「保存」，草稿附件会被替换为编辑后的文件重新上传，已发送附件仅改本地预览。
-- **2.3.0** — 修复点击附件卡片的 × 删除钮被预览点击处理器拦截（删除失效、无法放第二个文件）：处理器现沿点击目标向上逐层放行原生控件（按钮/链接/输入框/svg/关闭类控件）后再判定预览。
-- **2.0.0** — 默认阈值对齐官方网页版（20000 字）；设置从输入框插件条移到插件详情页；附件名改为文本开头几个词 + 时间戳。
-- **2.2.0** — 修复点击文件卡片预览不弹出：预览监听器不再被误加入预览状态广播集合（曾被无参调用抛错）；预览层改经 `useDocumentPortal` 挂到 `document.body`，避免被输入框的层叠上下文裁剪。
-- **2.1.0** — 新增点击文件卡片弹出全文预览（DSH 原生文件卡片不可点击）。
-- **1.0.0** — 初始版本，阈值默认 1000 字，设置在输入框插件条。
+- **2.4.0** — Adapted to DSH 0.3.0-rc.5 (`engines.dsh` added; slot / conversation-service contracts re-verified); the preview dialog is now editable: click **Edit**, change the text, then **Save** — draft attachments get replaced with the edited file and re-uploaded; sent-message cards only update the local preview.
+- **2.3.0** — Fixed the card's ✕ delete button being swallowed by the preview click handler (delete failed and a second file could not be added): the handler now walks up from the click target and passes through native controls (button / link / input / svg / close-like widgets) before deciding.
+- **2.2.0** — Fixed click-to-preview not opening: the preview listener was accidentally registered into the preview-state broadcast set (a no-arg call threw); the overlay now mounts to `document.body` via `useDocumentPortal` so it is not clipped by the composer's stacking context.
+- **2.1.0** — Added click-to-preview for converted file cards (DSH native file cards are not clickable).
+- **2.0.0** — Default threshold aligned with the official DeepSeek Web (20,000 characters); settings moved from the composer plugin strip to the plugin detail page; attachment names now come from the first words of the text + timestamp.
+- **1.0.0** — Initial release, default threshold 1000 characters, settings in the composer plugin strip.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
