@@ -48,6 +48,14 @@ Open the plugin's detail page and change the threshold (1 – 100,000,000 charac
   <img src="docs/img/threshold-en.gif" alt="settings: threshold and format" width="720">
 </p>
 
+### 4. Markdown rendering toggle
+
+Previewing a `.md` file shows a **Render / Source** switch in the dialog header. **Render** displays the Markdown as formatted HTML — headings, bold/italic, inline code, fenced code blocks, ordered/unordered lists, block quotes, tables, horizontal rules, links (with `javascript:` URLs neutralized) and images — using a built-in zero-dependency renderer with full HTML escaping, so light and dark themes both read correctly. **Source** (or **Edit**) shows the raw text. The choice is remembered in `localStorage` (`paste-as-file.mdRender`) and defaults to rendered view; the toggle is hidden in edit mode.
+
+### 5. Resizable preview dialog
+
+Drag the grip handle in the bottom-right corner of the preview dialog to resize it with the mouse — width and height follow the pointer (minimum 360 × 240), and the size applies for the current preview only, so the next file opens at the default size.
+
 ## 📦 Install
 
 From the DSH plugin market (after the catalog entry is merged):
@@ -70,7 +78,7 @@ The client module registers a capture-phase `paste` listener on the document. Wh
 
 No network access, no telemetry; storage is limited to the three `localStorage` keys above.
 
-Compatibility: `package.json` declares `engines.dsh` (`>=0.3.0-rc.5 <0.4.0-0`); verified against the DSH 0.3.0-rc.5 slot and conversation-service contracts with live end-to-end tests.
+Compatibility: `package.json` declares `engines.dsh` (`>=0.4.0-rc.1`). The slots and conversation-service calls this plugin relies on were checked against the DSH 0.4.0-rc.1 source; this release has not yet been exercised live in the running app.
 
 ## 🗂 Layout
 
@@ -89,6 +97,7 @@ Compatibility: `package.json` declares `engines.dsh` (`>=0.3.0-rc.5 <0.4.0-0`); 
 This repository follows a single-line version history; all features below ship in **1.0.0**.
 
 - **1.0.0** — Unified release: long-paste → `.txt`/`.md` attachment with DeepSeek Web default threshold (20,000 chars), adjustable threshold and format on the plugin detail page, readable filenames, Shift-paste escape hatch, click-to-preview, and in-place editing of draft attachments (re-upload on save) or sent-message cards (local preview only); adapted to DSH 0.3.0-rc.5 (`engines.dsh`).
+- **1.1.0** — Adapted to DSH 0.4.0-rc.1 (`engines.dsh >=0.4.0-rc.1`; no breaking API changes for this plugin). New: Markdown render/source toggle for `.md` previews (zero-dependency XSS-safe renderer, preference remembered) and mouse-drag resizing of the preview dialog (bottom-right handle, min 360 × 240).
 
 ## 📄 License
 

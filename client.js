@@ -10,6 +10,8 @@ window.__ModuleLoader__.load({
 
     const LS_THRESHOLD = 'paste-as-file.threshold';
     const LS_FORMAT = 'paste-as-file.format';
+    // Preview preference for .md files: rendered Markdown or the raw text.
+    const LS_MD_RENDER = 'paste-as-file.mdRender';
     // DeepSeek Web converts pastes longer than this by default (20,000 chars).
     const DEFAULT_THRESHOLD = 20000;
     const NOTICE_MS = 5000;
@@ -18,6 +20,9 @@ window.__ModuleLoader__.load({
     // DeepSeek Web: clicking it opens the content. Capped to bound storage.
     const PREVIEW_MAX_ENTRIES = 20;
     const PREVIEW_MAX_CHARS = 2000000;
+    // Preview dialog resize-handle limits (pixels).
+    const RESIZE_MIN_W = 360;
+    const RESIZE_MIN_H = 240;
 
     // --- i18n -------------------------------------------------------------
     // UI strings follow the DSH locale preference (Chinese when the app runs
@@ -48,6 +53,10 @@ window.__ModuleLoader__.load({
         save: '保存',
         saving: '保存中…',
         edit: '编辑',
+        renderView: '渲染',
+        sourceView: '原文',
+        mdToggleTitle: '在 Markdown 渲染与纯文本原文之间切换',
+        resizeHint: '拖动调整预览窗口大小',
       },
       en: {
         thresholdLabel: 'Threshold',
@@ -70,6 +79,10 @@ window.__ModuleLoader__.load({
         save: 'Save',
         saving: 'Saving…',
         edit: 'Edit',
+        renderView: 'Render',
+        sourceView: 'Source',
+        mdToggleTitle: 'Toggle between rendered Markdown and the raw text',
+        resizeHint: 'Drag to resize the preview',
       },
     };
     const t = () => STRINGS[currentLang] || STRINGS.zh;
@@ -157,6 +170,14 @@ window.__ModuleLoader__.load({
       return localStorage.getItem(LS_FORMAT) === 'md' ? 'md' : 'txt';
     }
 
+    function readMdRender() {
+      return localStorage.getItem(LS_MD_RENDER) === 'off' ? false : true;
+    }
+
+    function writeMdRender(enabled) {
+      try { localStorage.setItem(LS_MD_RENDER, enabled ? 'on' : 'off'); } catch { /* unavailable */ }
+    }
+
     function stampedStamp() {
       const pad = value => String(value).padStart(2, '0');
       const now = new Date();
@@ -220,6 +241,206 @@ window.__ModuleLoader__.load({
       return () => { document.removeEventListener('paste', onPaste, true); };
     }
 
+    // --- Markdown rendering (zero-dependency, XSS-safe) --------------------
+    // All user text is HTML-escaped FIRST; only the plugin's own generated
+    // tags are inserted afterwards, so no attacker-authored markup survives.
+
+    function escapeHtml(text) {
+      return text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    /** Exact inverse of escapeHtml, used only on text this module escaped. */
+    function unescapeHtml(escaped) {
+      return escaped
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&amp;/g, '&');
+    }
+
+    /**
+     * Inline-level Markdown to HTML. Input is already escaped; link URLs are
+     * restricted to http(s), mailto and local anchors to block javascript:.
+     */
+    function mdInline(escaped) {
+      let out = escaped;
+      const codes = [];
+      out = out.replace(/`([^`\n]+)`/g, (_, code) => {
+        codes.push('<code>' + code + '</code>');
+        return '\u0000' + (codes.length - 1) + '\u0000';
+      });
+      out = out
+        .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, src) =>
+          isSafeUrl(src, true)
+            ? '<img src="' + src + '" alt="' + alt + '" loading="lazy" referrerpolicy="no-referrer" />'
+            : alt)
+        .replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, (_, label, href) =>
+          isSafeUrl(href, false)
+            ? '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + label + '</a>'
+            : label)
+        .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+        .replace(/(^|[^_])__([^_\n]+)__/g, '$1<strong>$2</strong>')
+        .replace(/(^|[^_])_([^_\n]+)_/g, '$1<em>$2</em>')
+        .replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+      return out.replace(/\u0000(\d+)\u0000/g, (_, index) => codes[Number(index)]);
+    }
+
+    /**
+     * URL allow-list for the renderer's own <a href> / <img src> output.
+     * The value is already HTML-escaped (so quotes cannot break out of the
+     * attribute); this additionally rejects javascript:, data: and other
+     * schemes that would execute in the app's origin. Protocol-relative
+     * "//" URLs are rejected as well: they inherit the page scheme, and
+     * under file:// or a custom app protocol they resolve unexpectedly.
+     */
+    function isSafeUrl(url, isImage) {
+      if (url.length > 2048) return false;
+      if (/^#/i.test(url)) return !isImage;
+      if (/^https?:\/\//i.test(url)) return true;
+      if (!isImage && /^mailto:/i.test(url)) return true;
+      // Local image paths ("./img/a.png") are rendered as broken images by
+      // the app, so they are kept only for images and never for links.
+      return isImage && /^(?!\/{2})\.{0,2}\//.test(url);
+    }
+
+    function mdBlockHtml(markdown) {
+      const escaped = escapeHtml(markdown.replace(/\r\n?/g, '\n'));
+      const lines = escaped.split('\n');
+      const html = [];
+      let i = 0;
+      let inParagraph = false;
+      const closeParagraph = () => { if (inParagraph) { html.push('</p>'); inParagraph = false; } };
+      // The table splitter below is applied to an already-escaped line, so
+      // "\|" arrives as "\|" and must not be treated as a column boundary.
+      const splitCells = (row) => {
+        const cells = [];
+        let cell = '';
+        for (let k = 0; k < row.length; k += 1) {
+          if (row[k] === '\\' && row[k + 1] === '|') { cell += '|'; k += 1; continue; }
+          if (row[k] === '|') { cells.push(cell); cell = ''; continue; }
+          cell += row[k];
+        }
+        cells.push(cell);
+        return cells;
+      };
+      while (i < lines.length) {
+        const line = lines[i];
+        // Fenced code block ``` ... ```
+        const fence = line.match(/^\s*```(.*)$/);
+        if (fence !== null) {
+          closeParagraph();
+          const lang = fence[1].trim();
+          const code = [];
+          i += 1;
+          while (i < lines.length && !/^\s*```/.test(lines[i])) { code.push(lines[i]); i += 1; }
+          i += 1; // skip the closing fence
+          html.push('<pre><code'
+            + (lang !== '' ? ' data-lang="' + lang + '"' : '')
+            + '>' + code.join('\n') + '</code></pre>');
+          continue;
+        }
+        // Heading: # .. ######
+        const heading = line.match(/^(#{1,6})\s+(.*)$/);
+        if (heading !== null) {
+          closeParagraph();
+          const level = heading[1].length;
+          html.push('<h' + level + '>' + mdInline(heading[2]) + '</h' + level + '>');
+          i += 1;
+          continue;
+        }
+        // Horizontal rule
+        if (/^\s*([-*_])\s*(?:\1\s*){2,}$/.test(line)) {
+          closeParagraph();
+          html.push('<hr />');
+          i += 1;
+          continue;
+        }
+        // Blockquote
+        if (/^\s*&gt;\s?/.test(line)) {
+          closeParagraph();
+          const quote = [];
+          while (i < lines.length && /^\s*&gt;\s?/.test(lines[i])) {
+            quote.push(lines[i].replace(/^\s*&gt;\s?/, ''));
+            i += 1;
+          }
+          // Inner lines are already escaped; decode the entities the outer
+          // pass introduced so the recursive call escapes them exactly once.
+          html.push('<blockquote>' + mdBlockHtml(unescapeHtml(quote.join('\n'))) + '</blockquote>');
+          continue;
+        }
+        // Unordered list
+        if (/^\s*[-*+]\s+/.test(line)) {
+          closeParagraph();
+          const items = [];
+          while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+            items.push('<li>' + mdInline(lines[i].replace(/^\s*[-*+]\s+/, '')) + '</li>');
+            i += 1;
+          }
+          html.push('<ul>' + items.join('') + '</ul>');
+          continue;
+        }
+        // Ordered list
+        if (/^\s*\d+[.)]\s+/.test(line)) {
+          closeParagraph();
+          const items = [];
+          while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+            items.push('<li>' + mdInline(lines[i].replace(/^\s*\d+[.)]\s+/, '')) + '</li>');
+            i += 1;
+          }
+          html.push('<ol>' + items.join('') + '</ol>');
+          continue;
+        }
+        // Table: | a | b | header row followed by |---|---|
+        if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length
+          && /^\s*\|?\s*:?-{2,}[^|]*\|/.test(lines[i + 1])) {
+          closeParagraph();
+          const parseRow = (row) => {
+            const trimmed = row.trim().replace(/^\|/, '').replace(/\|$/, '');
+            return splitCells(trimmed).map(cell => cell.trim());
+          };
+          const header = parseRow(lines[i]);
+          i += 2;
+          const bodyRows = [];
+          while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+            bodyRows.push(parseRow(lines[i]));
+            i += 1;
+          }
+          html.push('<table><thead><tr>'
+            + header.map(cell => '<th>' + mdInline(cell) + '</th>').join('')
+            + '</tr></thead>'
+            + (bodyRows.length > 0 ? '<tbody>' + bodyRows.map(row =>
+                '<tr>' + row.map(cell => '<td>' + mdInline(cell) + '</td>').join('') + '</tr>').join('') + '</tbody>' : '')
+            + '</table>');
+          continue;
+        }
+        // Blank line
+        if (/^\s*$/.test(line)) {
+          closeParagraph();
+          i += 1;
+          continue;
+        }
+        // Paragraph text (lazy continuation until a blank / block line)
+        if (!inParagraph) { html.push('<p>'); inParagraph = true; }
+        html.push(mdInline(line));
+        if (i + 1 >= lines.length || /^\s*$/.test(lines[i + 1])) {
+          html.push('</p>');
+          inParagraph = false;
+        } else {
+          html.push('<br />');
+        }
+        i += 1;
+      }
+      closeParagraph();
+      return html.join('\n');
+    }
+
     const styles = {
       card: {
         display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13px',
@@ -243,6 +464,7 @@ window.__ModuleLoader__.load({
         padding: '40px',
       },
       dialog: {
+        position: 'relative',
         display: 'flex', flexDirection: 'column', width: 'min(860px, 100%)',
         maxHeight: '85vh', borderRadius: '12px', overflow: 'hidden',
         background: 'var(--dsw-specific-input-major, #fff)',
@@ -263,13 +485,45 @@ window.__ModuleLoader__.load({
         border: 'none', borderRadius: '50%', background: 'transparent',
         color: 'var(--dsw-alias-label-secondary, inherit)', cursor: 'pointer', fontSize: '13px',
       },
+      body: {
+        flex: 1, minHeight: 0, overflow: 'auto', boxSizing: 'border-box',
+        padding: '16px', margin: 0,
+        color: 'var(--dsw-alias-label-primary, inherit)',
+        fontSize: '13px', lineHeight: 1.7, wordBreak: 'break-word',
+      },
       editor: {
-        flex: 1, height: '60vh', minHeight: '200px', width: '100%', boxSizing: 'border-box',
+        flex: 1, minHeight: 0, height: 'auto', width: '100%', boxSizing: 'border-box',
         margin: 0, padding: '16px', border: 'none', outline: 'none', resize: 'none',
         background: 'transparent',
         fontFamily: 'inherit', fontSize: '13px', lineHeight: 1.7,
         whiteSpace: 'pre-wrap', wordBreak: 'break-word',
         color: 'var(--dsw-alias-label-primary, inherit)',
+      },
+      markdown: {
+        maxWidth: '100%',
+      },
+      toggle: {
+        flex: 'none', fontSize: '12px', padding: '3px 10px', borderRadius: '999px',
+        border: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.15))',
+        background: 'transparent', color: 'var(--dsw-alias-label-secondary, inherit)',
+        cursor: 'pointer', whiteSpace: 'nowrap',
+      },
+      toggleActive: {
+        background: 'var(--dsw-alias-brand-primary, #4d6bfe)',
+        border: 'none', color: 'var(--dsw-alias-label-on-color, #fff)',
+      },
+      resizeHandle: {
+        position: 'absolute', right: 0, bottom: 0, width: '16px', height: '16px',
+        cursor: 'nwse-resize', touchAction: 'none',
+        // Diagonal grip strokes drawn with the theme's label color.
+        background:
+          'linear-gradient(135deg, transparent 0 55%, var(--dsw-alias-label-secondary, #999) 55% 60%, transparent 60% 70%,'
+          + ' var(--dsw-alias-label-secondary, #999) 70% 75%, transparent 75% 85%,'
+          + ' var(--dsw-alias-label-secondary, #999) 85% 90%, transparent 90%)',
+        opacity: 0.6,
+      },
+      resizeHandleActive: {
+        opacity: 1,
       },
       dialogFooter: {
         display: 'flex', alignItems: 'center', gap: '8px', flex: 'none',
@@ -289,6 +543,60 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-on-color, #fff)',
       },
     };
+
+    // Styles for the HTML produced by mdBlockHtml (injected once, uses only
+    // theme CSS variables so light and dark themes both read correctly).
+    const MD_CSS = `
+.paf-md { max-width: 100%; }
+.paf-md h1, .paf-md h2, .paf-md h3, .paf-md h4, .paf-md h5, .paf-md h6 {
+  margin: 0.9em 0 0.5em; line-height: 1.4; font-weight: 600;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+.paf-md h1:first-child, .paf-md h2:first-child, .paf-md h3:first-child { margin-top: 0; }
+.paf-md h1 { font-size: 1.6em; } .paf-md h2 { font-size: 1.4em; } .paf-md h3 { font-size: 1.2em; }
+.paf-md h4 { font-size: 1.1em; } .paf-md h5 { font-size: 1em; } .paf-md h6 { font-size: 0.95em; }
+.paf-md p { margin: 0.6em 0; }
+.paf-md ul, .paf-md ol { margin: 0.6em 0; padding-left: 1.8em; }
+.paf-md li { margin: 0.25em 0; }
+.paf-md blockquote {
+  margin: 0.8em 0; padding: 0.3em 1em;
+  border-left: 3px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.15));
+  color: var(--dsw-alias-label-secondary, inherit);
+  background: var(--dsw-specific-input-secondary, transparent);
+  border-radius: 4px;
+}
+.paf-md code {
+  font-family: var(--dsw-alias-font-mono, ui-monospace, Consolas, monospace);
+  font-size: 0.92em;
+  background: var(--dsw-specific-input-secondary, rgba(127,127,127,0.15));
+  border-radius: 4px; padding: 0.1em 0.4em;
+}
+.paf-md pre {
+  margin: 0.8em 0; padding: 12px 14px; overflow: auto;
+  background: var(--dsw-specific-input-secondary, rgba(127,127,127,0.12));
+  border: 0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.1));
+  border-radius: 8px;
+}
+.paf-md pre code { background: transparent; padding: 0; font-size: 12.5px; line-height: 1.6; }
+.paf-md table { border-collapse: collapse; margin: 0.8em 0; max-width: 100%; display: block; overflow-x: auto; }
+.paf-md th, .paf-md td {
+  border: 0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.15));
+  padding: 5px 10px; text-align: left; vertical-align: top;
+}
+.paf-md th { background: var(--dsw-specific-input-secondary, rgba(127,127,127,0.1)); font-weight: 600; }
+.paf-md hr { border: none; border-top: 0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.15)); margin: 1.2em 0; }
+.paf-md a { color: var(--dsw-alias-brand-primary, #4d6bfe); text-decoration: none; }
+.paf-md a:hover { text-decoration: underline; }
+.paf-md img { max-width: 100%; }
+`;
+    let mdCssInjected = false;
+    function ensureMdCss() {
+      if (mdCssInjected) return;
+      const style = document.createElement('style');
+      style.textContent = MD_CSS;
+      document.head.appendChild(style);
+      mdCssInjected = true;
+    }
 
     /**
      * Settings card rendered on the plugin's detail page via the
@@ -384,6 +692,15 @@ window.__ModuleLoader__.load({
       const [draftText, setDraftText] = useState('');
       const [saving, setSaving] = useState(false);
       const [saveError, setSaveError] = useState(null);
+      // Markdown preview preference (only meaningful for .md files).
+      const [mdRender, setMdRender] = useState(readMdRender);
+      // Dialog size, adjustable by dragging the bottom-right handle.
+      const [dialogSize, setDialogSize] = useState({ width: null, height: null });
+      const [resizing, setResizing] = useState(false);
+      // Set while a drag is in progress and cleared a moment after it ends,
+      // so the click that the browser fires on pointer-up over the backdrop
+      // cannot close the dialog the user was just resizing.
+      const suppressBackdropClick = React.useRef(false);
       useEffect(() => {
         const onClick = (event) => {
           const target = event.target;
@@ -445,10 +762,65 @@ window.__ModuleLoader__.load({
         if (preview === null) { setEditing(false); setDraftText(''); return; }
         if (!editing) setDraftText(preview.text);
       }, [preview, editing]);
+      // Reset the dialog to its default size whenever a new preview opens.
+      const previewSeq = preview === null ? null : preview.seq;
+      useEffect(() => {
+        if (previewSeq !== null) setDialogSize({ width: null, height: null });
+      }, [previewSeq]);
 
       const isDraftAttachment = preview !== null && preview.attachmentId !== null
         && attachmentIds.includes(preview.attachmentId);
       const dirty = editing && draftText !== preview.text;
+
+      // Only .md files offer the rendered/raw toggle, and only outside edit
+      // mode (editing always shows the raw textarea).
+      const isMarkdown = preview !== null && /\.md$/i.test(preview.name);
+      const canRender = isMarkdown && !editing && mdRender;
+
+      const toggleMdRender = () => {
+        setMdRender(prev => {
+          writeMdRender(!prev);
+          return !prev;
+        });
+      };
+
+      const startResize = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        // Only the primary button starts a drag; a right-click on the grip
+        // should leave the context menu alone.
+        if (event.button !== 0) return;
+        const handle = event.currentTarget;
+        const startX = event.clientX;
+        const startY = event.clientY;
+        const dialog = handle.parentElement;
+        const startWidth = dialog.offsetWidth;
+        const startHeight = dialog.offsetHeight;
+        // Keep the dialog inside the viewport: the overlay has 40px padding,
+        // so the usable area is the window minus 80px on each axis.
+        const maxWidth = Math.max(RESIZE_MIN_W, window.innerWidth - 80);
+        const maxHeight = Math.max(RESIZE_MIN_H, window.innerHeight - 80);
+        const onMove = (moveEvent) => {
+          const width = Math.min(maxWidth, Math.max(RESIZE_MIN_W, startWidth + (moveEvent.clientX - startX)));
+          const height = Math.min(maxHeight, Math.max(RESIZE_MIN_H, startHeight + (moveEvent.clientY - startY)));
+          setDialogSize({ width, height });
+        };
+        const onUp = () => {
+          document.removeEventListener('pointermove', onMove);
+          document.removeEventListener('pointerup', onUp);
+          setResizing(false);
+          // The click that follows this pointer-up lands wherever the pointer
+          // is — often the backdrop. Swallow it, then re-arm.
+          suppressBackdropClick.current = true;
+          setTimeout(() => { suppressBackdropClick.current = false; }, 250);
+        };
+        setResizing(true);
+        // setPointerCapture keeps the drag alive even when the pointer
+        // momentarily leaves the handle; document listeners are the fallback.
+        try { handle.setPointerCapture(event.pointerId); } catch { /* optional */ }
+        document.addEventListener('pointermove', onMove);
+        document.addEventListener('pointerup', onUp);
+      };
 
       const startEdit = () => { setDraftText(preview.text); setSaveError(null); setEditing(true); };
       const cancelEdit = () => { setEditing(false); setSaveError(null); };
@@ -496,6 +868,7 @@ window.__ModuleLoader__.load({
       };
 
       if (preview === null) return null;
+      if (canRender) ensureMdCss();
       const body = editing
         ? h('textarea', {
             style: styles.editor,
@@ -504,12 +877,37 @@ window.__ModuleLoader__.load({
             autoFocus: true,
             onChange: event => { setDraftText(event.target.value); },
           })
-        : h('textarea', {
-            style: styles.editor,
-            value: preview.text,
-            readOnly: true,
-            spellCheck: false,
-          });
+        : canRender
+          ? h('div', {
+              className: 'paf-md',
+              style: styles.body,
+              dangerouslySetInnerHTML: { __html: mdBlockHtml(preview.text) },
+            })
+          : h('textarea', {
+              style: styles.editor,
+              value: preview.text,
+              readOnly: true,
+              spellCheck: false,
+            });
+      const dialogStyle = { ...styles.dialog };
+      if (dialogSize.width !== null) dialogStyle.width = dialogSize.width + 'px';
+      if (dialogSize.height !== null) {
+        dialogStyle.height = dialogSize.height + 'px';
+        dialogStyle.maxHeight = 'none';
+      }
+      if (resizing) dialogStyle.userSelect = 'none';
+      const header = h('div', { style: styles.dialogHeader },
+        h('span', { style: styles.dialogTitle, title: preview.name }, preview.name),
+        isMarkdown && h('button', {
+          type: 'button',
+          style: editing
+            ? { ...styles.toggle, opacity: 0.45, cursor: 'default' }
+            : { ...styles.toggle, ...(mdRender ? styles.toggleActive : {}) },
+          title: t().mdToggleTitle,
+          disabled: editing,
+          onClick: toggleMdRender,
+        }, mdRender ? t().sourceView : t().renderView),
+        h('button', { type: 'button', style: styles.dialogClose, onClick: () => setPreview(null) }, '✕'));
       const footer = h('div', { style: styles.dialogFooter },
         h('span', { style: styles.dialogInfo },
           t().charsInfo(editing ? draftText.length : preview.text.length)
@@ -530,19 +928,26 @@ window.__ModuleLoader__.load({
       );
       const overlay = h('div', {
         style: styles.overlay,
-        onClick: (event) => { if (event.target === event.currentTarget) setPreview(null); },
+        onClick: (event) => {
+          if (event.target !== event.currentTarget) return;
+          if (suppressBackdropClick.current) { suppressBackdropClick.current = false; return; }
+          setPreview(null);
+        },
       },
       h('div', {
-        style: styles.dialog,
+        style: dialogStyle,
         role: 'dialog',
         'aria-modal': true,
         'aria-label': preview.name,
       },
-        h('div', { style: styles.dialogHeader },
-          h('span', { style: styles.dialogTitle, title: preview.name }, preview.name),
-          h('button', { type: 'button', style: styles.dialogClose, onClick: () => setPreview(null) }, '✕')),
+        header,
         body,
-        footer));
+        footer,
+        h('div', {
+          style: resizing ? { ...styles.resizeHandle, ...styles.resizeHandleActive } : styles.resizeHandle,
+          title: t().resizeHint,
+          onPointerDown: startResize,
+        })));
       // The dock sits inside the composer card (a transformed/stacking
       // context), so a fixed overlay must escape to the document body via
       // the slot's document portal to cover the whole viewport.
