@@ -78,7 +78,7 @@ The client module registers a capture-phase `paste` listener on the document. Wh
 
 No network access, no telemetry; storage is limited to the three `localStorage` keys above.
 
-Compatibility: `package.json` declares `engines.dsh` (`>=0.4.0-rc.1`). The slots and conversation-service calls this plugin relies on were checked against the DSH 0.4.0-rc.1 source; this release has not yet been exercised live in the running app.
+Compatibility: `package.json` declares `engines.dsh` (`>=0.3.0-rc.5`), which covers DSH 0.3.0-rc.5 and 0.4.0-rc.1. On 0.3.0-rc.5 the plugin was exercised live (paste conversion, card deletion, re-paste — all passed); on 0.4.0-rc.1 the slots and conversation-service calls were checked against the source, and the new Markdown-render and resize features have not yet been exercised live in the running app.
 
 ## 🗂 Layout
 
@@ -98,6 +98,7 @@ This repository follows a single-line version history; all features below ship i
 
 - **1.0.0** — Unified release: long-paste → `.txt`/`.md` attachment with DeepSeek Web default threshold (20,000 chars), adjustable threshold and format on the plugin detail page, readable filenames, Shift-paste escape hatch, click-to-preview, and in-place editing of draft attachments (re-upload on save) or sent-message cards (local preview only); adapted to DSH 0.3.0-rc.5 (`engines.dsh`).
 - **1.1.0** — Adapted to DSH 0.4.0-rc.1 (`engines.dsh >=0.4.0-rc.1`; no breaking API changes for this plugin). New: Markdown render/source toggle for `.md` previews (zero-dependency XSS-safe renderer, preference remembered) and mouse-drag resizing of the preview dialog (bottom-right handle, min 360 × 240).
+- **1.2.0** — Widened `engines.dsh` to `>=0.3.0-rc.5` so the same release covers DSH 0.3.0-rc.5 (live-tested) and 0.4.0-rc.1 (source-checked). No code changes.
 
 ## 📄 License
 

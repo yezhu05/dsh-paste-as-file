@@ -1,6 +1,6 @@
 {
   "name": "dsh-paste-as-file",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Turn long pasted text in the chat input into a .txt/.md attachment, DeepSeek Web style, with editable preview, Markdown rendering and a resizable preview dialog.",
   "license": "MIT",
   "author": "yezhu05 <2928762984@qq.com>",
@@ -29,7 +29,7 @@
     "docs/README.zh.md"
   ],
   "engines": {
-    "dsh": ">=0.4.0-rc.1"
+    "dsh": ">=0.3.0-rc.5"
   },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
