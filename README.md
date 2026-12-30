@@ -98,7 +98,7 @@ This repository follows a single-line version history; all features below ship i
 
 - **1.0.0** — Unified release: long-paste → `.txt`/`.md` attachment with DeepSeek Web default threshold (20,000 chars), adjustable threshold and format on the plugin detail page, readable filenames, Shift-paste escape hatch, click-to-preview, and in-place editing of draft attachments (re-upload on save) or sent-message cards (local preview only); adapted to DSH 0.3.0-rc.5 (`engines.dsh`).
 - **1.1.0** — Adapted to DSH 0.4.0-rc.1 (`engines.dsh >=0.4.0-rc.1`; no breaking API changes for this plugin). New: Markdown render/source toggle for `.md` previews (zero-dependency XSS-safe renderer, preference remembered) and mouse-drag resizing of the preview dialog (bottom-right handle, min 360 × 240).
-- **1.2.0** — Widened `engines.dsh` to `>=0.3.0-rc.5` so the same release covers DSH 0.3.0-rc.5 (live-tested) and 0.4.0-rc.1 (source-checked). No code changes.
+- **1.2.0** — Widened `engines.dsh` to `>=0.3.0-rc.5` so the same release covers DSH 0.3.0-rc.5  and 0.4.0-rc.1 and 0.4.0-rc.2. No code changes.
 
 ## 📄 License
 
